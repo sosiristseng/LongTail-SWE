@@ -1,5 +1,7 @@
 # Longtail-SWE
 
+> See [RESULTS.md](RESULTS.md) for Julia benchmarks.
+
 Longtail-SWE is a benchmark of real GitHub issues in 13 underrepresented languages: Clojure, Dart, Elixir, Erlang, F#,
 Haskell, Julia, Kotlin, Lua, OCaml, R, Scala and Swift. Each task asks an agent to resolve an issue. A task counts as
 solved only if every FAIL_TO_PASS and PASS_TO_PASS test from the merged pull request that fixed the issue passes.
