@@ -41,7 +41,6 @@ ENV JULIA_DEPOT_PATH=/workspace/.julia
 # (imports, variables, and precompiled state persist across calls; source
 # edits apply live via Revise). Installed as a Pkg app into the depot above,
 # so the `jld` shim lands in $JULIA_DEPOT_PATH/bin (on PATH via ENV below).
-# Replaces the repld (github.com/Beforerr/repld) layer used until 2026-12-28.
 # Pinned to a commit so rebuilds are reproducible; bump JLD_REV (or pass
 # --build-arg JLD_REV=...) to pick up upstream changes.
 ARG JLD_REV=f05c9dfd14411de8427c2a77edf263d64166a552
@@ -52,8 +51,8 @@ RUN JLD_REV="$JLD_REV" julia --startup-file=no -e \
 
 # Pre-warm jld's own daemon environment (@jld-v1.12: Revise stack, kept out
 # of project environments) so the first agent call does not pay the
-# install/precompile cost, and install the agent skill into
-# ~/.agents/skills/julia-daemon (harbor also injects the skill per run).
+# install/precompile cost. The julia-daemon SKILL.md is injected per run by
+# run_julia.sh via --extra-instruction-path rather than installed into the image.
 # (Must come after the depot ENV, or the environment would land in a depot
 # no session sees.)
-RUN jld setup && jld install
+RUN jld setup

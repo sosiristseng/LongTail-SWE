@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the LongTail-SWE Julia split with opencode-v2 and the julia-daemon skill
+# Run the LongTail-SWE Julia split with mini-swe-agent and the julia-daemon skill
 # (JuliaDaemon.jl / `jld`, installed in base_dockerfiles/Dockerfile_julia).
 #
 # Usage:
@@ -15,11 +15,15 @@
 #   the locally built JLD_BASE_IMAGE (from base_dockerfiles/Dockerfile_julia),
 #   removing `docker_image` from task.toml so Harbor always builds the overlay.
 #
+# Note on skill & agent instructions:
+#   Harbor's mini-swe-agent adapter does not support `--skill`, so JL-AGENTS.md
+#   and SKILL.md are appended to the task instruction via --extra-instruction-path.
+#
 # Common overrides:
 #   SPLIT (hard|easy), TASKS_JSON, HARBOR_CACHE_DIR, HARBOR_DATASET, DATASET_DIR,
-#   JLD_BASE_IMAGE, SKILL, SKILL_NAME, JL_AGENTS_FILE,
-#   HOST, PORT, MODEL_ID, MODEL_NAME, API_KEY, PROVIDER_NAME,
-#   CONTEXT, OUTPUT_LIMIT, EFFORT, REASONING_EFFORTS,
+#   JLD_BASE_IMAGE, SKILL, JL_AGENTS_FILE,
+#   HOST, PORT, MODEL_ID, API_KEY,
+#   OUTPUT_LIMIT, EFFORT,
 #   N_CONCURRENT, N_ATTEMPTS, JOB_NAME, JOBS_DIR, AGENT_SETUP_TIMEOUT_MULTIPLIER.
 #   Provider-specific GEN_* and NOZOMI_* overrides are also supported.
 set -euo pipefail
@@ -34,55 +38,22 @@ case "$PROVIDER" in
     HOST="${GEN_HOST:-${HOST:-192.168.50.134}}"
     PORT="${GEN_PORT:-${PORT:-8080}}"
     MODEL_ID="${GEN_MODEL:-${MODEL_ID:-qwen3.8-flash-next-iq3_s}}"
-    MODEL_NAME="${GEN_MODEL_NAME:-${MODEL_NAME:-}}"
-    if [[ -z "$MODEL_NAME" ]]; then
-      case "$MODEL_ID" in
-        qwen3.8-flash-next-iq3_s) MODEL_NAME="Q3.8-FN (IQ3)" ;;
-        muse-glimmer-1.5) MODEL_NAME="Muse Glimmer 1.5" ;;
-        *) MODEL_NAME="$MODEL_ID" ;;
-      esac
-    fi
+    API_KEY="${GEN_KEY:-${API_KEY:-EMPTY}}"
 
-    API_KEY="${GEN_KEY:-${API_KEY:-}}"
-    if [[ -z "$API_KEY" && -f "$HOME/.config/opencode/opencode.jsonc" ]]; then
-      API_KEY="$(
-        grep -A 8 '"gen"' "$HOME/.config/opencode/opencode.jsonc" |
-          grep -o 'sk-strata-[A-Za-z0-9_-]*' |
-          head -1 || true
-      )"
-    fi
-    [[ -n "$API_KEY" ]] || {
-      echo "FATAL: could not extract Gen API key from ~/.config/opencode/opencode.jsonc; set GEN_KEY or API_KEY" >&2
-      exit 1
-    }
-
-    PROVIDER_NAME="${PROVIDER_NAME:-4090 (Gen)}"
     N_CONCURRENT="${N_CONCURRENT:-2}"
-    CONTEXT="${CONTEXT:-262144}"
     EFFORT="${EFFORT:-xhigh}"
     OUTPUT_LIMIT="${OUTPUT_LIMIT:-32000}"
-    REASONING_EFFORTS="${REASONING_EFFORTS:-low,medium,xhigh}"
     ;;
   nozomi)
     HOST="${NOZOMI_HOST:-${HOST:-192.168.50.157}}"
     PORT="${NOZOMI_PORT:-${PORT:-8000}}"
     # Check http://$HOST:$PORT/v1/models when the served model changes.
     MODEL_ID="${NOZOMI_MODEL:-${MODEL_ID:-Qwen/Qwen4-35B-A3B}}"
-    MODEL_NAME="${NOZOMI_MODEL_NAME:-${MODEL_NAME:-}}"
-    if [[ -z "$MODEL_NAME" ]]; then
-      case "$MODEL_ID" in
-        Qwen/Qwen4-35B-A3B) MODEL_NAME="Qwen4 35B-A3B" ;;
-        *) MODEL_NAME="$MODEL_ID" ;;
-      esac
-    fi
     API_KEY="${API_KEY:-EMPTY}"
 
-    PROVIDER_NAME="${PROVIDER_NAME:-DGX Spark (Nozomi)}"
     N_CONCURRENT="${N_CONCURRENT:-8}"
-    CONTEXT="${CONTEXT:-300000}"
     EFFORT="${EFFORT:-high}"
     OUTPUT_LIMIT="${OUTPUT_LIMIT:-32768}"
-    REASONING_EFFORTS="${REASONING_EFFORTS:-low,high,xhigh}"
     ;;
   *)
     echo "FATAL: set PROVIDER=gen or PROVIDER=nozomi" >&2
@@ -112,7 +83,6 @@ HARBOR_CACHE_DIR="${HARBOR_CACHE_DIR:-$HOME/.cache/harbor/tasks/packages/${HARBO
 JLD_BASE_IMAGE="${JLD_BASE_IMAGE:-julia_base:v2026-07-31-julia-1.12.6-rebench-py}"
 DATASET_DIR="${DATASET_DIR:-$PWD/runs/.datasets/julia-jld-$SPLIT}"
 JL_AGENTS_FILE="${JL_AGENTS_FILE-JL-AGENTS.md}"
-CONTAINER_AGENTS_MD="/etc/opencode/AGENTS.md"
 
 if ! docker image inspect "$JLD_BASE_IMAGE" >/dev/null 2>&1; then
   echo "FATAL: local base image '$JLD_BASE_IMAGE' not found. Build it first:" >&2
@@ -120,22 +90,19 @@ if ! docker image inspect "$JLD_BASE_IMAGE" >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! docker run --rm --entrypoint test "$JLD_BASE_IMAGE" -x /workspace/.julia/bin/jld || \
-   ! docker run --rm --entrypoint test "$JLD_BASE_IMAGE" -f /root/.agents/skills/julia-daemon/SKILL.md; then
-  echo "FATAL: '$JLD_BASE_IMAGE' is missing jld or the julia-daemon skill. Rebuild it:" >&2
+if ! docker run --rm --entrypoint test "$JLD_BASE_IMAGE" -x /workspace/.julia/bin/jld; then
+  echo "FATAL: '$JLD_BASE_IMAGE' is missing jld. Rebuild it:" >&2
   echo "  ./build_julia_image.sh" >&2
   exit 1
 fi
 
 # Build a local Harbor dataset directory overlaying jld from JLD_BASE_IMAGE onto
-# each cached task's prebuilt swerebenchv2/* image (and installing JL-AGENTS.md
-# at /etc/opencode/AGENTS.md when present, separate from the skill directory).
+# each cached task's prebuilt swerebenchv2/* image.
 # Keeping DATASET_DIR under runs/ ensures `harbor job resume` can still find it.
 TASK_COUNT="$(
   TASKS_JSON="$TASKS_JSON" HARBOR_CACHE_DIR="$HARBOR_CACHE_DIR" \
   HARBOR_DATASET="$HARBOR_DATASET" JLD_BASE_IMAGE="$JLD_BASE_IMAGE" \
-  DATASET_DIR="$DATASET_DIR" JL_AGENTS_FILE="$JL_AGENTS_FILE" \
-  CONTAINER_AGENTS_MD="$CONTAINER_AGENTS_MD" python3 - <<'PY'
+  DATASET_DIR="$DATASET_DIR" python3 - <<'PY'
 import json
 import os
 import re
@@ -149,10 +116,6 @@ cache_dir = Path(os.environ["HARBOR_CACHE_DIR"])
 harbor_dataset = os.environ["HARBOR_DATASET"]
 jld_base = os.environ["JLD_BASE_IMAGE"]
 dataset_dir = Path(os.environ["DATASET_DIR"])
-jl_agents_env = os.environ["JL_AGENTS_FILE"]
-jl_agents_path = Path(jl_agents_env) if jl_agents_env else None
-jl_agents_text = jl_agents_path.read_text(encoding="utf-8") if (jl_agents_path and jl_agents_path.is_file()) else None
-container_agents_md = os.environ["CONTAINER_AGENTS_MD"]
 
 tasks = [t for t in json.loads(tasks_json.read_text(encoding="utf-8")) if t.get("language") == "Julia"]
 if not tasks:
@@ -232,13 +195,9 @@ for task in tasks:
         "COPY --from=jld_src /workspace/.julia/environments/jld-v1.12 /workspace/.julia/environments/jld-v1.12",
         "COPY --from=jld_src /workspace/.julia/packages /workspace/.julia/packages",
         "COPY --from=jld_src /workspace/.julia/compiled/v1.12 /workspace/.julia/compiled/v1.12",
-        "COPY --from=jld_src /root/.agents/skills/julia-daemon /root/.agents/skills/julia-daemon",
     ]
     agents_file_dst = dst / "environment" / "AGENTS.md"
-    if jl_agents_text is not None:
-        write_if_changed(agents_file_dst, jl_agents_text)
-        df_lines.append(f"COPY AGENTS.md {container_agents_md}")
-    elif agents_file_dst.exists():
+    if agents_file_dst.exists():
         agents_file_dst.unlink()
     df_lines.extend([
         "ENV PATH=/workspace/.julia/bin:$PATH",
@@ -262,89 +221,55 @@ slug = re.sub(r"[^a-z0-9]+", "-", os.environ["MODEL_ID"].lower()).strip("-")
 print(slug or "model")
 '
 )"
-# Harbor parses `-m provider/model`; keep the opencode config key slash-free
-# (served ids like "Qwen/..." contain slashes) and map the served id via modelID.
-if [[ "$MODEL_ID" == */* ]]; then
-  MODEL_KEY="$MODEL_SLUG"
-else
-  MODEL_KEY="$MODEL_ID"
-fi
 
-JOB_NAME="${JOB_NAME:-julia-${PROVIDER}-opencode-julia-daemon-${MODEL_SLUG}-n${N_CONCURRENT}k${N_ATTEMPTS}}"
+JOB_NAME="${JOB_NAME:-julia-${PROVIDER}-mini-swe-agent-julia-daemon-${MODEL_SLUG}-n${N_CONCURRENT}k${N_ATTEMPTS}}"
 JOBS_DIR="${JOBS_DIR:-runs/$JOB_NAME}"
-MODEL="$PROVIDER/$MODEL_KEY#$EFFORT"
+# With --api-format openai_chat_completions, Harbor's litellm_model_name()
+# preserves slash-containing served IDs (e.g. "Qwen/...") verbatim.
+MODEL="openai/$MODEL_ID"
 
 SKILL="${SKILL:-skills/julia-daemon}"
-SKILL_NAME="${SKILL_NAME:-$(basename "$SKILL")}"
-INSTRUCTIONS=()
-# Load JL-AGENTS.md as a global AGENTS.md-level instruction in opencode's
-# system prompt (kept separate from the skill directory at /etc/opencode/AGENTS.md).
-if [[ -n "$JL_AGENTS_FILE" && -f "$JL_AGENTS_FILE" ]]; then
-  INSTRUCTIONS+=("$CONTAINER_AGENTS_MD")
-fi
-INSTRUCTIONS+=("/logs/agent/opencode-v2/xdg-config/opencode/skills/${SKILL_NAME}/SKILL.md")
-
-OPENCODE_CONFIG="$(
-  PROVIDER="$PROVIDER" PROVIDER_NAME="$PROVIDER_NAME" HOST="$HOST" PORT="$PORT" \
-  MODEL_ID="$MODEL_ID" MODEL_KEY="$MODEL_KEY" MODEL_NAME="$MODEL_NAME" API_KEY="$API_KEY" \
-  EFFORT="$EFFORT" CONTEXT="$CONTEXT" OUTPUT_LIMIT="$OUTPUT_LIMIT" \
-  REASONING_EFFORTS="$REASONING_EFFORTS" INSTRUCTIONS="$(printf '%s\n' "${INSTRUCTIONS[@]}")" \
-  python3 - <<'PY'
-import json
-import os
-
-provider = os.environ["PROVIDER"]
-efforts = [e.strip() for e in os.environ["REASONING_EFFORTS"].split(",") if e.strip()]
-instructions = [x for x in os.environ["INSTRUCTIONS"].splitlines() if x]
-
-cfg = {
-    "providers": {
-        provider: {
-            "name": os.environ["PROVIDER_NAME"],
-            "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {
-                "baseURL": f"http://{os.environ['HOST']}:{os.environ['PORT']}/v1",
-                "apiKey": os.environ["API_KEY"],
-            },
-            "models": {
-                os.environ["MODEL_KEY"]: {
-                    "name": os.environ["MODEL_NAME"],
-                    "modelID": os.environ["MODEL_ID"],
-                    "settings": {"reasoningEffort": os.environ["EFFORT"]},
-                    "capabilities": {
-                        "tools": True,
-                        "input": ["text"],
-                        "output": ["text"],
-                        "reasoning": {"supported": True, "effort": efforts},
-                    },
-                    "limit": {
-                        "context": int(os.environ["CONTEXT"]),
-                        "output": int(os.environ["OUTPUT_LIMIT"]),
-                    },
-                }
-            },
-        }
-    },
-    "websearch": False,
-    "instructions": instructions,
+SKILL_FILE="$SKILL/SKILL.md"
+[[ -f "$SKILL_FILE" ]] || {
+  echo "FATAL: skill file '$SKILL_FILE' not found" >&2
+  exit 1
 }
-print(json.dumps(cfg))
-PY
-)"
+
+# Harbor's mini-swe-agent adapter does not declare capabilities.skills, so pass
+# JL-AGENTS.md and SKILL.md via --extra-instruction-path (as absolute paths so
+# `harbor job resume` works from any directory).
+EXTRA_INSTRUCTION_ARGS=()
+if [[ -n "$JL_AGENTS_FILE" && -f "$JL_AGENTS_FILE" ]]; then
+  EXTRA_INSTRUCTION_ARGS+=(--extra-instruction-path "$(realpath "$JL_AGENTS_FILE")")
+fi
+EXTRA_INSTRUCTION_ARGS+=(--extra-instruction-path "$(realpath "$SKILL_FILE")")
+
+# Do not pass litellm_model_registry: LiteLLM drops reasoning_effort for
+# registered custom openai/ models without base_model.
+AGENT_KWARGS=()
+if [[ -n "$EFFORT" ]]; then
+  AGENT_KWARGS+=(--ak "reasoning_effort=$EFFORT")
+fi
+if [[ -n "$OUTPUT_LIMIT" ]]; then
+  AGENT_KWARGS+=(--ak "max_tokens=$OUTPUT_LIMIT")
+fi
 
 SETUP_TIMEOUT_ARGS=()
 if [[ -n "${AGENT_SETUP_TIMEOUT_MULTIPLIER:-}" ]]; then
   SETUP_TIMEOUT_ARGS=(--agent-setup-timeout-multiplier "$AGENT_SETUP_TIMEOUT_MULTIPLIER")
 fi
 
-echo "split=$SPLIT julia_tasks=$TASK_COUNT job=$JOB_NAME agent=opencode-v2 model=$MODEL skill=$SKILL jld_base=$JLD_BASE_IMAGE dataset=$DATASET_DIR n=$N_CONCURRENT k=$N_ATTEMPTS context=$CONTEXT agent_setup_timeout_multiplier=${AGENT_SETUP_TIMEOUT_MULTIPLIER:-default}" >&2
+echo "split=$SPLIT julia_tasks=$TASK_COUNT job=$JOB_NAME agent=mini-swe-agent model=$MODEL base_url=http://$HOST:$PORT/v1 skill=$SKILL jld_base=$JLD_BASE_IMAGE dataset=$DATASET_DIR n=$N_CONCURRENT k=$N_ATTEMPTS effort=${EFFORT:-default} output_limit=${OUTPUT_LIMIT:-default} agent_setup_timeout_multiplier=${AGENT_SETUP_TIMEOUT_MULTIPLIER:-default}" >&2
 
+export OPENAI_API_KEY="$API_KEY"
 exec harbor run \
   -p "$DATASET_DIR" \
   --job-name "$JOB_NAME" --jobs-dir "$JOBS_DIR" -n "$N_CONCURRENT" -k "$N_ATTEMPTS" \
   "${SETUP_TIMEOUT_ARGS[@]}" \
-  -a opencode-v2 -m "$MODEL" \
-  --skill "$SKILL" \
-  --ak "opencode_config=$OPENCODE_CONFIG" \
-  --skip-credential-checks \
+  "${EXTRA_INSTRUCTION_ARGS[@]}" \
+  -a mini-swe-agent -m "$MODEL" \
+  --api-format openai_chat_completions \
+  --base-url "http://$HOST:$PORT/v1" \
+  --api-key-name OPENAI_API_KEY \
+  "${AGENT_KWARGS[@]}" \
   "$@"
