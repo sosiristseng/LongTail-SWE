@@ -16,6 +16,4 @@ Runs are ordered by **mean reward**. Existing run #1 used `opencode-v2`; ther un
 - Hosts: `gen` = RTX 4090; `nozomi` = DGX Spark.
 - Raw per-trial results live under `runs/<job>/<job>/*/result.json`; the runner
   `run_julia.sh` (`PROVIDER=gen` / `PROVIDER=nozomi`) defaults to **mini-swe-agent**.
-- Runs #2–#7 (2026-12-15 – 2026-12-28) and the partial 2026-12-28 `julia-daemon`
-  n4k3 run were removed as invalid: the persistent Julia session (`repld`/`jld`)
-  was not available in their task images, so agents fell back to raw `julia`.
+- Runs #2–#7 (2026-12-15 – 2026-12-28) and the partial 2026-12-28 `julia-daemon` n4k3 run were removed as invalid: the persistent Julia session (`repld`/`jld`) was not available in their task images, so agents fell back to raw `julia`.

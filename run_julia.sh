@@ -23,7 +23,7 @@
 #   SPLIT (hard|easy), TASKS_JSON, HARBOR_CACHE_DIR, HARBOR_DATASET, DATASET_DIR,
 #   JLD_BASE_IMAGE, SKILL, JL_AGENTS_FILE,
 #   HOST, PORT, MODEL_ID, API_KEY,
-#   OUTPUT_LIMIT, EFFORT,
+#   OUTPUT_LIMIT, EFFORT, CONTEXT,
 #   N_CONCURRENT, N_ATTEMPTS, JOB_NAME, JOBS_DIR, AGENT_SETUP_TIMEOUT_MULTIPLIER.
 #   Provider-specific GEN_* and NOZOMI_* overrides are also supported.
 set -euo pipefail
@@ -33,27 +33,26 @@ cd "$(dirname "$0")"
 # --- Provider configuration --------------------------------------------------
 
 PROVIDER="${PROVIDER:-}"
+API_KEY="${API_KEY:-EMPTY}"
 case "$PROVIDER" in
   gen)
     HOST="${GEN_HOST:-${HOST:-192.168.50.134}}"
     PORT="${GEN_PORT:-${PORT:-8080}}"
-    MODEL_ID="${GEN_MODEL:-${MODEL_ID:-qwen3.8-flash-next-iq3_s}}"
-    API_KEY="${GEN_KEY:-${API_KEY:-EMPTY}}"
-
+    MODEL_ID="${GEN_MODEL}"
     N_CONCURRENT="${N_CONCURRENT:-2}"
     EFFORT="${EFFORT:-xhigh}"
     OUTPUT_LIMIT="${OUTPUT_LIMIT:-32000}"
+    CONTEXT="${CONTEXT:-262144}"
     ;;
   nozomi)
     HOST="${NOZOMI_HOST:-${HOST:-192.168.50.157}}"
     PORT="${NOZOMI_PORT:-${PORT:-8000}}"
     # Check http://$HOST:$PORT/v1/models when the served model changes.
-    MODEL_ID="${NOZOMI_MODEL:-${MODEL_ID:-Qwen/Qwen4-35B-A3B}}"
-    API_KEY="${API_KEY:-EMPTY}"
-
+    MODEL_ID="${NOZOMI_MODEL}"
     N_CONCURRENT="${N_CONCURRENT:-8}"
     EFFORT="${EFFORT:-high}"
     OUTPUT_LIMIT="${OUTPUT_LIMIT:-32768}"
+    CONTEXT="${CONTEXT:-300000}"
     ;;
   *)
     echo "FATAL: set PROVIDER=gen or PROVIDER=nozomi" >&2
@@ -253,13 +252,19 @@ fi
 if [[ -n "$OUTPUT_LIMIT" ]]; then
   AGENT_KWARGS+=(--ak "max_tokens=$OUTPUT_LIMIT")
 fi
+if [[ -n "$CONTEXT" ]]; then
+  # Set model.context_window directly so mini-swe-agent's compaction works for
+  # custom models absent from LiteLLM's map without registering a
+  # litellm_model_registry (which drops reasoning_effort).
+  AGENT_KWARGS+=(--ak "config={\"model\":{\"context_window\":$CONTEXT}}")
+fi
 
 SETUP_TIMEOUT_ARGS=()
 if [[ -n "${AGENT_SETUP_TIMEOUT_MULTIPLIER:-}" ]]; then
   SETUP_TIMEOUT_ARGS=(--agent-setup-timeout-multiplier "$AGENT_SETUP_TIMEOUT_MULTIPLIER")
 fi
 
-echo "split=$SPLIT julia_tasks=$TASK_COUNT job=$JOB_NAME agent=mini-swe-agent model=$MODEL base_url=http://$HOST:$PORT/v1 skill=$SKILL jld_base=$JLD_BASE_IMAGE dataset=$DATASET_DIR n=$N_CONCURRENT k=$N_ATTEMPTS effort=${EFFORT:-default} output_limit=${OUTPUT_LIMIT:-default} agent_setup_timeout_multiplier=${AGENT_SETUP_TIMEOUT_MULTIPLIER:-default}" >&2
+echo "split=$SPLIT julia_tasks=$TASK_COUNT job=$JOB_NAME agent=mini-swe-agent model=$MODEL base_url=http://$HOST:$PORT/v1 skill=$SKILL jld_base=$JLD_BASE_IMAGE dataset=$DATASET_DIR n=$N_CONCURRENT k=$N_ATTEMPTS effort=${EFFORT:-default} output_limit=${OUTPUT_LIMIT:-default} context=${CONTEXT:-default} agent_setup_timeout_multiplier=${AGENT_SETUP_TIMEOUT_MULTIPLIER:-default}" >&2
 
 export OPENAI_API_KEY="$API_KEY"
 exec harbor run \
