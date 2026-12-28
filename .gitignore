@@ -11,3 +11,4 @@ venv/
 dockerfiles/
 logs/
 eval_report.json
+runs/
