@@ -2,7 +2,7 @@
 
 Benchmark: **LongTail-SWE** (`longtail-swe/longtail-swe`), **hard** split, the 27 Julia tasks = **81 trials** (27 tasks × k=3 attempts). Reward is binary (0/1) from each task's verifier; `mean` is the average reward over graded trials and `pass@k` is the chance a task is solved within k of its 3 attempts (harbor's unbiased estimator, recomputed uniformly for every run from per-trial `result.json`; for fully-settled runs pass@1 ≡ mean).
 
-Runs are ordered by **mean reward**. Existing run #1 used `opencode-v2`; ther unner now defaults to `mini-swe-agent`.
+Runs are ordered by **mean reward**. Existing run #1 used `opencode-v2`; now defaults to `mini-swe-agent`.
 **Date** is the UTC date range spanned by the run's trials (earliest `started_at` to latest `finished_at`), as computed by `scripts/leaderboard_metrics.py`.
 
 ## Leaderboard
