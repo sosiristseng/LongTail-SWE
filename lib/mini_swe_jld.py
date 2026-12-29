@@ -19,6 +19,8 @@ DEFAULT_JLD_REV = "f05c9dfd14411de8427c2a77edf263d64166a552"
 class MiniSweJldAgent(MiniSweAgent):
     """MiniSweAgent that installs ``jld`` and runs ``jld setup`` during setup."""
 
+    DEFAULT_SETUP_TIMEOUT_SEC = 1080.0
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         await super().install(environment)
