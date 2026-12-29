@@ -1,10 +1,11 @@
-# Julia execution
+# Code execution
 
-- To install project dependencies
+- For evaluating or running Julia code, use `jld` instead of raw `julia -e` / `julia script.jl` — load the `julia-daemon` skill for full CLI usage.
+- To install project dependencies (use `--no-revise` first so Revise does not try to load before the project manifest is instantiated, then restart with `--revise` since `--no-revise` is persisted on the daemon):
 
 ```sh
-julia --project=@. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+jld --idle-timeout=2h --no-revise eval 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+jld restart --revise
 ```
 
-- For evaluating or running Julia code, use `jld` ([JuliaDaemon.jl](https://github.com/KristofferC/JuliaDaemon.jl)) instead of raw `julia -e` / `julia script.jl` — load the `julia-daemon` skill for full CLI usage. The `Pkg` command above is the exception: run them with raw `julia` to bootstrap the project before the daemon can load it.
 - Do not revert, `git checkout`, or delete pre-existing `Project.toml` or `Manifest.toml` files or modifications (including `test/Project.toml` and `test/Manifest.toml`) that are already present in `git status` when the task starts — the verifier may depend on them offline.
