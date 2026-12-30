@@ -122,11 +122,24 @@ MODEL_SLUG="$(
   MODEL_ID="$MODEL_ID" python3 -c '
 import os, re
 slug = re.sub(r"[^a-z0-9]+", "-", os.environ["MODEL_ID"].lower()).strip("-")
+# Drop a duplicated vendor prefix, e.g. "qwen-qwen4-35b-a3b" -> "qwen4-35b-a3b"
+parts = slug.split("-")
+if len(parts) >= 2 and (parts[0] == parts[1] or parts[1].startswith(parts[0])):
+    slug = "-".join(parts[1:])
 print(slug or "model")
 '
 )"
 
-JOB_NAME="${JOB_NAME:-julia-${PROVIDER}-mini-swe-agent-julia-daemon-${MODEL_SLUG}-n${N_CONCURRENT}k${N_ATTEMPTS}}"
+# Job naming convention (short form, as used in RESULTS.md):
+#   jl-<provider>-msa-jld-<model-slug>-n<concurrent>[-k<attempts>]
+# `msa` = mini-swe-agent, `jld` = julia-daemon. The -k suffix is omitted
+# when N_ATTEMPTS is the default 3 and kept otherwise.
+if [[ "$N_ATTEMPTS" == "3" ]]; then
+  ATTEMPTS_SUFFIX=""
+else
+  ATTEMPTS_SUFFIX="k${N_ATTEMPTS}"
+fi
+JOB_NAME="${JOB_NAME:-jl-${PROVIDER}-msa-jld-${MODEL_SLUG}-n${N_CONCURRENT}${ATTEMPTS_SUFFIX}}"
 JOBS_DIR="${JOBS_DIR:-runs/$JOB_NAME}"
 # With --api-format openai_chat_completions, Harbor's litellm_model_name()
 # preserves slash-containing served IDs (e.g. "Qwen/...") verbatim.
